@@ -7,6 +7,7 @@ import subprocess
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 OUTPUT_DIR = Path(__file__).parent.parent / "output"
@@ -62,15 +63,21 @@ def get_note_body(note_id: str) -> str:
     return run_applescript(script)
 
 
-def get_note_attachments(note_id: str) -> list[dict]:
-    """특정 노트의 첨부파일 목록을 가져옵니다."""
+def get_note_attachments(note_id: str, note_dir: str) -> list[dict]:
+    """첨부파일을 note_dir로 복사하고 로컬 경로 목록을 반환합니다."""
     script = f"""
     tell application "Notes"
         set n to note id "{note_id}"
-        set attachList to {{}}
-        repeat with a in attachments of n
-            set attachInfo to (name of a) & "|||" & (POSIX path of (container of a as alias))
-            set end of attachList to attachInfo
+        set attachCount to count of attachments of n
+        set attachList to ""
+        repeat with i from 1 to attachCount
+            set a to attachment i of n
+            set fname to name of a
+            set fcontainer to POSIX path of (container of a as alias)
+            if attachList is not "" then
+                set attachList to attachList & "§§§"
+            end if
+            set attachList to attachList & fname & "|||" & fcontainer
         end repeat
         return attachList
     end tell
@@ -79,13 +86,23 @@ def get_note_attachments(note_id: str) -> list[dict]:
         raw = run_applescript(script)
         if not raw:
             return []
+        note_path = Path(note_dir)
         attachments = []
-        for line in raw.split(", "):
-            parts = line.split("|||", 1)
-            if len(parts) == 2:
-                attachments.append({"name": parts[0].strip(), "path": parts[1].strip()})
+        for item in raw.strip().split("§§§"):
+            parts = item.split("|||", 1)
+            if len(parts) != 2:
+                continue
+            name, container = parts[0].strip(), parts[1].strip()
+            src = Path(container) / name
+            if not src.exists():
+                print(f"    [경고] 첨부파일 원본 없음: {src}")
+                continue
+            dst = note_path / name
+            shutil.copy2(str(src), str(dst))
+            attachments.append({"name": name, "local_path": str(dst)})
         return attachments
-    except Exception:
+    except Exception as e:
+        print(f"    [경고] 첨부파일 가져오기 실패: {e}")
         return []
 
 
@@ -150,7 +167,7 @@ def export_notes(notes: list[dict]) -> list[dict]:
 </html>"""
         html_path.write_text(html_content, encoding="utf-8")
 
-        attachments = get_note_attachments(note["id"])
+        attachments = get_note_attachments(note["id"], str(note_dir))
 
         exported.append({
             "title": note["title"],

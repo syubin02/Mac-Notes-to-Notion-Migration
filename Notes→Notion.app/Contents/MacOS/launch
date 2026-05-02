@@ -1,0 +1,3 @@
+#!/bin/bash
+exec /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 \
+  /Users/seoyubin/260501/gui.py

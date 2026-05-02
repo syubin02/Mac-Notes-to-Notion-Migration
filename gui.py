@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from export_notes import list_notes, export_notes
 from html_to_notion import html_to_notion_blocks
-from notion_uploader import NotionUploader, load_config
+from notion_uploader import NotionUploader, load_config, save_config
 
 
 # ── 테마 ─────────────────────────────────────────────────
@@ -77,12 +77,23 @@ class App(ctk.CTk):
         header = ctk.CTkFrame(self, fg_color=BG)
         header.pack(fill="x", padx=28, pady=(28, 0))
 
+        title_row = ctk.CTkFrame(header, fg_color=BG)
+        title_row.pack(fill="x")
+
         ctk.CTkLabel(
-            header,
+            title_row,
             text="Notes  →  Notion",
             font=ctk.CTkFont("SF Pro Display", 26, "bold"),
             text_color=TEXT_PRI,
-        ).pack(anchor="w")
+        ).pack(side="left", anchor="w")
+
+        ctk.CTkButton(
+            title_row, text="⚙", width=32, height=32,
+            font=ctk.CTkFont("SF Pro Text", 16),
+            fg_color=TAG_BG, text_color=TEXT_SEC,
+            hover_color=BORDER, corner_radius=8,
+            command=self._open_settings,
+        ).pack(side="right", anchor="e")
 
         ctk.CTkLabel(
             header,
@@ -163,6 +174,57 @@ class App(ctk.CTk):
             state="disabled",
         )
         self._start_btn.pack(fill="x", padx=28, pady=(0, 24))
+
+    # ── 설정 모달 ─────────────────────────────────────────
+
+    def _open_settings(self):
+        win = ctk.CTkToplevel(self)
+        win.title("Notion 연결 설정")
+        win.geometry("420x320")
+        win.resizable(False, False)
+        win.grab_set()
+
+        # 현재 저장된 값 불러오기
+        try:
+            token, page_id = load_config()
+        except Exception:
+            token, page_id = "", ""
+
+        ctk.CTkLabel(win, text="Notion 연결 설정",
+                     font=ctk.CTkFont("SF Pro Display", 18, "bold"),
+                     text_color=TEXT_PRI).pack(anchor="w", padx=24, pady=(24, 0))
+        ctk.CTkLabel(win, text="설정값은 ~/.notesnotion 에 저장됩니다.",
+                     font=ctk.CTkFont("SF Pro Text", 12),
+                     text_color=TEXT_SEC).pack(anchor="w", padx=24, pady=(2, 16))
+
+        ctk.CTkLabel(win, text="Notion Integration Token (ntn_...)",
+                     font=ctk.CTkFont("SF Pro Text", 12), text_color=TEXT_PRI).pack(anchor="w", padx=24)
+        token_var = ctk.StringVar(value=token)
+        token_entry = ctk.CTkEntry(win, textvariable=token_var, width=370, height=36,
+                                   font=ctk.CTkFont("Menlo", 12), show="•")
+        token_entry.pack(padx=24, pady=(4, 12))
+
+        ctk.CTkLabel(win, text="Notion 페이지 ID (URL 마지막 32자리)",
+                     font=ctk.CTkFont("SF Pro Text", 12), text_color=TEXT_PRI).pack(anchor="w", padx=24)
+        page_var = ctk.StringVar(value=page_id)
+        page_entry = ctk.CTkEntry(win, textvariable=page_var, width=370, height=36,
+                                  font=ctk.CTkFont("Menlo", 12))
+        page_entry.pack(padx=24, pady=(4, 20))
+
+        def _save():
+            t = token_var.get().strip()
+            p = page_var.get().strip().replace("-", "")
+            if not t or not p:
+                return
+            save_config(t, p)
+            win.destroy()
+            self._log_write("설정이 저장되었습니다.\n")
+
+        ctk.CTkButton(win, text="저장", height=40,
+                      font=ctk.CTkFont("SF Pro Text", 14, "bold"),
+                      fg_color=ACCENT, hover_color="#333333",
+                      text_color=BTN_FG, corner_radius=10,
+                      command=_save).pack(fill="x", padx=24)
 
     # ── 노트 목록 불러오기 ────────────────────────────────
 
@@ -264,7 +326,10 @@ class App(ctk.CTk):
 
                 html = html_path.read_text(encoding="utf-8")
                 blocks = html_to_notion_blocks(html, note["note_dir"])
-                url = uploader.create_note_page(title, blocks)
+                attachments = note.get("attachments") or []
+                if attachments:
+                    log(f"  첨부파일 {len(attachments)}개: {', '.join(a['name'] for a in attachments)}\n")
+                url = uploader.create_note_page(title, blocks, attachments)
 
                 if url:
                     success += 1

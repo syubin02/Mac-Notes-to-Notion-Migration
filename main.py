@@ -42,7 +42,7 @@ def upload_notes(uploader: NotionUploader, exported: list[dict]):
 
         html = html_path.read_text(encoding="utf-8")
         blocks = html_to_notion_blocks(html, note["note_dir"])
-        url = uploader.create_note_page(title, blocks)
+        url = uploader.create_note_page(title, blocks, note.get("attachments"))
 
         if url:
             print(f"    ✓ {url}")

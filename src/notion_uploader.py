@@ -141,9 +141,14 @@ class NotionUploader:
                 result.append(block)
         return result
 
-    def create_note_page(self, title: str, blocks: list[dict]) -> str | None:
+    def create_note_page(
+        self,
+        title: str,
+        blocks: list[dict],
+        attachments: list[dict] | None = None,
+    ) -> str | None:
         """
-        Notion에 새 페이지를 만들고 블록을 추가합니다.
+        Notion에 새 페이지를 만들고 블록과 첨부파일을 추가합니다.
         생성된 페이지 URL을 반환합니다.
         """
         resolved_blocks = self._resolve_blocks(blocks)
@@ -167,13 +172,33 @@ class NotionUploader:
             )
             page_id = page["id"]
 
-            # 100개 초과분은 추가 append
             for chunk in rest_chunks:
                 _wait()
                 self.client.blocks.children.append(
                     block_id=page_id,
                     children=chunk,
                 )
+
+            # 첨부파일(zip 등)을 파일 블록으로 추가
+            for att in (attachments or []):
+                local_path = att.get("local_path", "")
+                if not Path(local_path).exists():
+                    print(f"    [경고] 첨부파일 없음: {local_path}")
+                    continue
+                upload_id = self.upload_file(local_path)
+                if upload_id:
+                    _wait()
+                    self.client.blocks.children.append(
+                        block_id=page_id,
+                        children=[{
+                            "object": "block",
+                            "type": "file",
+                            "file": {
+                                "type": "file_upload",
+                                "file_upload": {"id": upload_id},
+                            },
+                        }],
+                    )
 
             page_url = page.get("url", f"https://notion.so/{page_id.replace('-', '')}")
             return page_url
@@ -198,16 +223,38 @@ class NotionUploader:
             return False
 
 
+CONFIG_PATH = Path.home() / ".notesnotion"
+
+
+def save_config(token: str, page_id: str) -> None:
+    """설정을 ~/.notesnotion에 저장합니다."""
+    CONFIG_PATH.write_text(
+        json.dumps({"token": token, "page_id": page_id}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
 def load_config() -> tuple[str, str]:
-    """환경 변수에서 설정을 불러옵니다."""
+    """설정을 불러옵니다. ~/.notesnotion → .env 순서로 확인합니다."""
+    # 1순위: GUI에서 저장한 설정
+    if CONFIG_PATH.exists():
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            token = data.get("token", "")
+            page_id = data.get("page_id", "")
+            if token and page_id:
+                return token, page_id
+        except Exception:
+            pass
+
+    # 2순위: .env 파일 (레거시)
     from dotenv import load_dotenv
     import os
 
     env_path = Path(__file__).parent.parent / ".env"
     if not env_path.exists():
         raise FileNotFoundError(
-            f".env 파일이 없습니다. .env.example을 복사해서 .env를 만들고 값을 채워주세요.\n"
-            f"예상 경로: {env_path}"
+            "설정이 없습니다. 앱의 ⚙ 버튼을 눌러 Notion 토큰과 페이지 ID를 입력해 주세요."
         )
     load_dotenv(env_path)
 
@@ -215,9 +262,9 @@ def load_config() -> tuple[str, str]:
     page_id = os.getenv("NOTION_PAGE_ID", "")
 
     if not token or token == "ntn_여기에_토큰_붙여넣기":
-        raise ValueError("NOTION_TOKEN이 설정되지 않았습니다. .env 파일을 확인하세요.")
+        raise ValueError("NOTION_TOKEN이 설정되지 않았습니다. ⚙ 버튼에서 설정해 주세요.")
     if not page_id or page_id == "여기에_페이지ID_붙여넣기":
-        raise ValueError("NOTION_PAGE_ID가 설정되지 않았습니다. .env 파일을 확인하세요.")
+        raise ValueError("NOTION_PAGE_ID가 설정되지 않았습니다. ⚙ 버튼에서 설정해 주세요.")
 
     return token, page_id
 

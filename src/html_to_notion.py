@@ -63,8 +63,12 @@ def _extract_rich_text(element, base_annotations: dict | None = None) -> list[di
             new_ann["underline"] = True
         elif tag in ("s", "strike", "del"):
             new_ann["strikethrough"] = True
-        elif tag == "code":
+        elif tag in ("code", "tt", "kbd", "samp"):
             new_ann["code"] = True
+        elif tag == "font":
+            face = child.get("face", "")
+            if any(m in face.lower() for m in ("courier", "mono", "menlo", "consolas")):
+                new_ann["code"] = True
         elif tag == "a":
             href = child.get("href", "")
             inner_text = child.get_text()
@@ -153,6 +157,12 @@ def html_to_notion_blocks(html: str, note_dir: str = "") -> list[dict]:
 
     blocks = []
 
+    # Apple Notes가 블록 레벨 태그를 감쌀 수 있는 인라인 태그들
+    BLOCK_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "blockquote", "pre"]
+
+    def _has_block_children(el) -> bool:
+        return bool(el.find(BLOCK_TAGS))
+
     def process_element(el):
         if isinstance(el, NavigableString):
             text = str(el).strip()
@@ -191,6 +201,33 @@ def html_to_notion_blocks(html: str, note_dir: str = "") -> list[dict]:
                 })
 
         elif tag in ("p", "div"):
+            if _has_block_children(el):
+                # Apple Notes는 제목 한 단어마다 별도 <h1>로 감싸므로
+                # 같은 div 안의 연속 heading 태그들을 하나로 합침
+                HEADING_NAMES = {"h1", "h2", "h3", "h4", "h5", "h6"}
+                meaningful = [
+                    c for c in el.children
+                    if not (isinstance(c, NavigableString) and not str(c).strip())
+                ]
+                all_headings = all(
+                    hasattr(c, "name") and c.name in HEADING_NAMES
+                    for c in meaningful
+                )
+                if all_headings and meaningful:
+                    level = min(int(meaningful[0].name[1]), 3)
+                    merged_rt = []
+                    for hc in meaningful:
+                        merged_rt.extend(_extract_rich_text(hc))
+                    # 끝의 빈 항목 제거
+                    while merged_rt and not merged_rt[-1].get("text", {}).get("content", "").strip():
+                        merged_rt.pop()
+                    if merged_rt:
+                        blocks.append(_make_heading_block(level, merged_rt))
+                    return
+                for child in el.children:
+                    process_element(child)
+                return
+
             imgs = el.find_all("img")
             for img in imgs:
                 src = img.get("src", "")
@@ -210,6 +247,28 @@ def html_to_notion_blocks(html: str, note_dir: str = "") -> list[dict]:
             if text_content:
                 blocks.append(_make_paragraph_block(rich_text))
 
+        elif tag == "blockquote":
+            rich_text = _extract_rich_text(el)
+            text_content = "".join(r["text"]["content"] for r in rich_text).strip()
+            if text_content:
+                blocks.append({
+                    "object": "block",
+                    "type": "quote",
+                    "quote": {"rich_text": rich_text},
+                })
+
+        elif tag == "pre":
+            code_text = el.get_text()
+            if code_text.strip():
+                blocks.append({
+                    "object": "block",
+                    "type": "code",
+                    "code": {
+                        "rich_text": [_make_text_object(code_text[:MAX_TEXT_LENGTH])],
+                        "language": "plain text",
+                    },
+                })
+
         elif tag in ("br",):
             pass
 
@@ -218,6 +277,31 @@ def html_to_notion_blocks(html: str, note_dir: str = "") -> list[dict]:
                 process_element(child)
 
         else:
+            # <b><h1>...</h1></b> 처럼 인라인 태그가 블록 태그를 감싸는 경우
+            if _has_block_children(el):
+                # 연속 heading 병합 (div와 동일 로직)
+                HEADING_NAMES = {"h1", "h2", "h3", "h4", "h5", "h6"}
+                meaningful = [
+                    c for c in el.children
+                    if not (isinstance(c, NavigableString) and not str(c).strip())
+                ]
+                all_headings = all(
+                    hasattr(c, "name") and c.name in HEADING_NAMES
+                    for c in meaningful
+                )
+                if all_headings and meaningful:
+                    level = min(int(meaningful[0].name[1]), 3)
+                    merged_rt = []
+                    for hc in meaningful:
+                        merged_rt.extend(_extract_rich_text(hc))
+                    while merged_rt and not merged_rt[-1].get("text", {}).get("content", "").strip():
+                        merged_rt.pop()
+                    if merged_rt:
+                        blocks.append(_make_heading_block(level, merged_rt))
+                    return
+                for child in el.children:
+                    process_element(child)
+                return
             rich_text = _extract_rich_text(el)
             text_content = "".join(r["text"]["content"] for r in rich_text).strip()
             if text_content:
