@@ -354,6 +354,21 @@ class App(ctk.CTk):
         self._log_box.configure(state="disabled")
 
 
+def _set_dock_icon():
+    try:
+        from AppKit import NSApplication, NSImage
+        icon_path = str(Path(__file__).parent / "마이그레이션앱아이콘.png")
+        if not Path(icon_path).exists():
+            icon_path = str(Path(__file__).parent / "아이콘_최종.png")
+        if Path(icon_path).exists():
+            ns_app = NSApplication.sharedApplication()
+            ns_icon = NSImage.alloc().initWithContentsOfFile_(icon_path)
+            ns_app.setApplicationIconImage_(ns_icon)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     app = App()
+    app.after(200, _set_dock_icon)
     app.mainloop()
